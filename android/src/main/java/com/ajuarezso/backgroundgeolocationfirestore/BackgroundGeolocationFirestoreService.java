@@ -48,6 +48,19 @@ public class BackgroundGeolocationFirestoreService extends Service {
     private PowerManager.WakeLock wakeLock;
     private @Nullable PluginLocationListener listener;
 
+    /**
+     * Singleton estatico expuesto para que el Plugin pueda alcanzar la
+     * instancia del Service tras dispararlo con startForegroundService().
+     *
+     * Patron canon: como el Service corre como foreground (vida util larga
+     * y unica instancia), no usamos bindService() + ServiceConnection — basta
+     * con publicar la referencia desde onCreate() y limpiarla en onDestroy().
+     *
+     * El Plugin hace un lookup con retry-backoff (100ms / 200ms / 400ms)
+     * porque puede haber un gap entre startService() y onCreate() del Service.
+     */
+    public static @Nullable BackgroundGeolocationFirestoreService instance;
+
     /** Interface for the plugin to receive location callbacks for JS-side diagnostics. */
     public interface PluginLocationListener {
         void onLocation(Location location);
@@ -62,6 +75,8 @@ public class BackgroundGeolocationFirestoreService extends Service {
     public void onCreate() {
         super.onCreate();
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
+        // Publicar la instancia para que el Plugin pueda registrarse como listener.
+        instance = this;
     }
 
     @Override
@@ -163,6 +178,10 @@ public class BackgroundGeolocationFirestoreService extends Service {
         }
         releaseWakeLock();
         listener = null;
+        // Limpiar el singleton — evita que el Plugin retenga referencia muerta.
+        if (instance == this) {
+            instance = null;
+        }
         Log.i(TAG, "service destroyed");
         super.onDestroy();
     }

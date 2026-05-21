@@ -26,5 +26,10 @@ let package = Package(
             ],
             path: "ios/Sources/BackgroundGeolocationFirestorePlugin"
         ),
+        .testTarget(
+            name: "BackgroundGeolocationFirestorePluginTests",
+            dependencies: ["BackgroundGeolocationFirestorePlugin"],
+            path: "ios/Tests"
+        ),
     ]
 )

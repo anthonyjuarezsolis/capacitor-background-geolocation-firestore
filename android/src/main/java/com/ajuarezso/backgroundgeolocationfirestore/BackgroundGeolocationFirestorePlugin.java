@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.location.Location;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -38,6 +40,29 @@ import com.getcapacitor.annotation.PermissionCallback;
 public class BackgroundGeolocationFirestorePlugin extends Plugin {
     private static final String TAG = "BgGeoFirestorePlugin";
     private @Nullable PluginCall savedStartCall;
+
+    /**
+     * Handler en el main looper usado para el retry-backoff del lookup del
+     * Service singleton. Compartido por todas las invocaciones.
+     */
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
+    /**
+     * Listener instanciado una sola vez — wrappea {@link #onLocationFromService}
+     * y {@link #onErrorFromService} en la interfaz que espera el Service.
+     */
+    private final BackgroundGeolocationFirestoreService.PluginLocationListener serviceListener =
+        new BackgroundGeolocationFirestoreService.PluginLocationListener() {
+            @Override
+            public void onLocation(Location location) {
+                onLocationFromService(location);
+            }
+
+            @Override
+            public void onError(String message) {
+                onErrorFromService(message);
+            }
+        };
 
     /**
      * Starts the foreground service watcher. The JS callback receives location
@@ -87,15 +112,53 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
             ctx.startService(intent);
         }
 
-        // We rely on a bound service approach in production for the listener wiring,
-        // but for simplicity here we use a static accessor in the service.
-        // For now, the JS callbacks come via notifyListeners from the service directly.
         Log.i(TAG, "service start intent dispatched");
+
+        // Wire-up Plugin -> Service:
+        // Tras disparar el Intent, hay un gap antes de que el Service ejecute
+        // onCreate() y publique su singleton. Hacemos retry-backoff (100ms,
+        // 200ms, 400ms) hasta encontrarlo. Si tras los 3 intentos sigue null,
+        // logueamos y el flujo de Firestore nativo sigue funcionando — solo
+        // se pierden los callbacks JS hasta el proximo start.
+        attachServiceListener(0);
+    }
+
+    /**
+     * Lookup recursivo con backoff exponencial del Service singleton.
+     * Llama a {@link BackgroundGeolocationFirestoreService#setListener} en
+     * cuanto la instancia aparece. attempt = 0..2.
+     */
+    private void attachServiceListener(int attempt) {
+        BackgroundGeolocationFirestoreService svc = BackgroundGeolocationFirestoreService.instance;
+        if (svc != null) {
+            svc.setListener(serviceListener);
+            Log.i(TAG, "service listener attached (attempt=" + attempt + ")");
+            return;
+        }
+
+        if (attempt >= 3) {
+            Log.w(TAG, "service singleton still null after 3 retries — JS callbacks disabled until next start");
+            return;
+        }
+
+        long delayMs = 100L * (long) Math.pow(2, attempt); // 100, 200, 400
+        mainHandler.postDelayed(() -> attachServiceListener(attempt + 1), delayMs);
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
         Context ctx = getContext();
+
+        // Cancelar cualquier retry pendiente del attachServiceListener.
+        mainHandler.removeCallbacksAndMessages(null);
+
+        // Desregistrar el listener ANTES de matar el Service para evitar
+        // callbacks tardios sobre un savedStartCall ya liberado.
+        BackgroundGeolocationFirestoreService svc = BackgroundGeolocationFirestoreService.instance;
+        if (svc != null) {
+            svc.setListener(null);
+        }
+
         ctx.stopService(new Intent(ctx, BackgroundGeolocationFirestoreService.class));
         if (savedStartCall != null) {
             savedStartCall.release(bridge);
@@ -131,11 +194,18 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
     }
 
     /**
-     * Emit a location event to JS. Called by the service via setListener().
-     * If JS is suspended (background WebView), this just gets queued — but
-     * the native Firestore write already happened, so the data is safe.
+     * Callback invocado por el Service (via {@link #serviceListener}) cuando
+     * llega una nueva Location del FusedLocationProvider.
+     *
+     * Construye el payload y hace resolve() sobre el PluginCall guardado.
+     * Como el start() usa setKeepAlive(true), multiples resolves son validos
+     * y cada uno dispara el callback en JS.
+     *
+     * Si JS esta suspendido (WebView en background) el evento queda en cola
+     * — pero la escritura nativa a Firestore ya ocurrio en el Service, asi
+     * que la data esta a salvo.
      */
-    void notifyLocation(Location loc) {
+    private void onLocationFromService(Location loc) {
         if (savedStartCall == null) return;
         JSObject data = new JSObject();
         data.put("latitude", loc.getLatitude());
@@ -145,6 +215,18 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
         data.put("speed", loc.getSpeed());
         data.put("bearing", loc.getBearing());
         data.put("time", loc.getTime());
+        savedStartCall.resolve(data);
+    }
+
+    /**
+     * Callback de error invocado por el Service. Loguea y propaga al JS
+     * via el mismo PluginCall (campo `error` en el payload).
+     */
+    private void onErrorFromService(String message) {
+        Log.w(TAG, "service error: " + message);
+        if (savedStartCall == null) return;
+        JSObject data = new JSObject();
+        data.put("error", message);
         savedStartCall.resolve(data);
     }
 }

@@ -32,6 +32,13 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    testOptions {
+        unitTests {
+            // Required for pure JUnit tests that touch android.location.Location
+            // and other framework classes — without this, stubs throw RuntimeException.
+            returnDefaultValues = true
+        }
+    }
 }
 
 repositories {

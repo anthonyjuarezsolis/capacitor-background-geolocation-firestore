@@ -74,6 +74,49 @@ public class FirestoreWriter {
     }
 
     /**
+     * Package-private decision method extracted from {@link #maybeWrite(Location)}
+     * so it can be unit-tested without initializing Firebase. Returns true if a
+     * write to Firestore should proceed for the given location.
+     *
+     * Reglas:
+     *  - sin contexto configurado → no escribir
+     *  - sin último escrito → primer write siempre procede
+     *  - distancia >= threshold → procede
+     *  - distancia < threshold → skip
+     */
+    synchronized boolean shouldWrite(@NonNull Location loc) {
+        if (docPath == null) {
+            return false;
+        }
+        if (lastWrittenLocation == null) {
+            return true;
+        }
+        double distance = lastWrittenLocation.distanceTo(loc);
+        if (distance < thresholdMeters) {
+            Log.v(TAG, "skip — moved " + distance + "m < threshold " + thresholdMeters + "m");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Package-private accessor for tests — devuelve la última location
+     * persistida internamente, sin tocar Firestore.
+     */
+    @Nullable
+    synchronized Location getLastWrittenLocationForTest() {
+        return lastWrittenLocation;
+    }
+
+    /**
+     * Package-private setter for tests — permite simular que ya hubo un write
+     * exitoso previo sin pasar por Firebase.
+     */
+    synchronized void setLastWrittenLocationForTest(@Nullable Location loc) {
+        this.lastWrittenLocation = loc;
+    }
+
+    /**
      * Writes the location to Firestore if the driver moved >= threshold from
      * the last successful write. Returns the in-flight Task or null if the
      * write was skipped (no context, or below threshold).
@@ -84,16 +127,8 @@ public class FirestoreWriter {
      */
     @Nullable
     public synchronized Task<Void> maybeWrite(@NonNull Location loc) {
-        if (docPath == null) {
+        if (!shouldWrite(loc)) {
             return null;
-        }
-
-        if (lastWrittenLocation != null) {
-            double distance = lastWrittenLocation.distanceTo(loc);
-            if (distance < thresholdMeters) {
-                Log.v(TAG, "skip — moved " + distance + "m < threshold " + thresholdMeters + "m");
-                return null;
-            }
         }
 
         Map<String, Object> coord = new HashMap<>();
