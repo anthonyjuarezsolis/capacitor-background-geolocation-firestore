@@ -9,8 +9,11 @@ import androidx.annotation.Nullable;
 import com.google.android.gms.tasks.Task;
 import com.google.firebase.firestore.FieldValue;
 import com.google.firebase.firestore.FirebaseFirestore;
+import com.google.firebase.firestore.SetOptions;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -33,6 +36,16 @@ public class FirestoreWriter {
     private double thresholdMeters = 20.0;
 
     private @Nullable Location lastWrittenLocation;
+
+    /**
+     * Contador de writes exitosos consecutivos — se usa para disparar un
+     * intento de flush de la queue cada `FLUSH_EVERY_N` writes. La idea es
+     * piggy-backear el reintento sobre writes que ya sabemos exitosos
+     * (network OK) en vez de andar polleando con un timer.
+     */
+    private int successfulWritesSinceLastFlush = 0;
+    private static final int FLUSH_EVERY_N = 10;
+    private static final int FLUSH_BATCH_SIZE = 20;
 
     private FirestoreWriter() {}
 
@@ -147,16 +160,94 @@ public class FirestoreWriter {
 
         Log.i(TAG, "writing to " + capturedPath + " lat=" + loc.getLatitude() + " lng=" + loc.getLongitude());
 
+        final String capturedField = locationField;
+        final double capturedLat = loc.getLatitude();
+        final double capturedLng = loc.getLongitude();
+        final double capturedAcc = loc.getAccuracy();
+
         Task<Void> task = FirebaseFirestore.getInstance()
             .document(capturedPath)
-            .set(update, com.google.firebase.firestore.SetOptions.merge());
+            .set(update, SetOptions.merge());
 
-        task.addOnSuccessListener(unused ->
-            Log.i(TAG, "write ok " + capturedPath)
-        ).addOnFailureListener(e ->
-            Log.e(TAG, "write FAILED " + capturedPath + ": " + e.getMessage(), e)
-        );
+        task.addOnSuccessListener(unused -> {
+            Log.i(TAG, "write ok " + capturedPath);
+            onWriteSuccess();
+        }).addOnFailureListener(e -> {
+            Log.e(TAG, "write FAILED " + capturedPath + ": " + e.getMessage(), e);
+            // Encolar en SQLite local para sobrevivir kills del proceso.
+            // Si el DAO no fue inicializado (test, Service no levantado), no-op.
+            LocationQueueDao dao = LocationQueueDao.getInstance();
+            if (dao != null) {
+                dao.enqueue(capturedPath, capturedField, capturedLat, capturedLng, capturedAcc);
+            }
+        });
 
         return task;
+    }
+
+    /**
+     * Callback interno tras un write exitoso. Cuando llegamos a
+     * `FLUSH_EVERY_N` writes ok consecutivos, intentamos drenar la queue
+     * offline. Piggy-back sobre writes exitosos (no usamos timer).
+     */
+    private synchronized void onWriteSuccess() {
+        successfulWritesSinceLastFlush++;
+        if (successfulWritesSinceLastFlush >= FLUSH_EVERY_N) {
+            successfulWritesSinceLastFlush = 0;
+            tryFlushQueue();
+        }
+    }
+
+    /**
+     * Drena un batch de la queue offline y lo escribe a Firestore. Cada fila
+     * exitosa se borra del SQLite; las que fallen se quedan (con attempts
+     * incrementado) para el proximo flush.
+     *
+     * Es publico para permitir flush manual desde el plugin (ej. al ganar
+     * conectividad o al recibir un trigger del JS). Idempotente — si la
+     * queue esta vacia, retorna sin hacer nada.
+     */
+    public void tryFlushQueue() {
+        LocationQueueDao dao = LocationQueueDao.getInstance();
+        if (dao == null) {
+            return;
+        }
+        List<LocationQueueDao.QueuedLocation> batch = dao.peekBatch(FLUSH_BATCH_SIZE);
+        if (batch.isEmpty()) {
+            return;
+        }
+        Log.i(TAG, "tryFlushQueue draining " + batch.size() + " queued writes");
+
+        // Incrementamos attempts antes del flush para que filas envenenadas
+        // (que fallan permanentemente) queden trackeables aunque crashee el
+        // proceso entre el peek y el delete.
+        List<Long> ids = new ArrayList<>(batch.size());
+        for (LocationQueueDao.QueuedLocation q : batch) ids.add(q.id);
+        dao.incrementAttempts(ids);
+
+        FirebaseFirestore fs = FirebaseFirestore.getInstance();
+        for (LocationQueueDao.QueuedLocation q : batch) {
+            Map<String, Object> coord = new HashMap<>();
+            coord.put("lat", q.lat);
+            coord.put("lng", q.lng);
+            coord.put("accuracy", q.accuracy);
+            coord.put("updatedAt", FieldValue.serverTimestamp());
+            Map<String, Object> update = new HashMap<>();
+            update.put(q.field, coord);
+
+            final long capturedId = q.id;
+            fs.document(q.docPath)
+                .set(update, SetOptions.merge())
+                .addOnSuccessListener(unused -> {
+                    Log.d(TAG, "flushed queued row id=" + capturedId);
+                    List<Long> single = new ArrayList<>(1);
+                    single.add(capturedId);
+                    LocationQueueDao d = LocationQueueDao.getInstance();
+                    if (d != null) d.delete(single);
+                })
+                .addOnFailureListener(e ->
+                    Log.w(TAG, "flush failed for id=" + capturedId + ": " + e.getMessage())
+                );
+        }
     }
 }

@@ -3,6 +3,8 @@ import Capacitor
 import CoreLocation
 import FirebaseFirestore
 
+#if os(iOS)
+
 /**
  * Plugin Capacitor para geolocalización en background con escritura nativa
  * directa a Firestore. Equivalente iOS del `BackgroundGeolocationFirestorePlugin`
@@ -28,6 +30,7 @@ import FirebaseFirestore
  * el "Maps is using your location" pill por su cuenta) — se mantienen en la
  * API por paridad con Android.
  */
+@available(iOS 14.0, *)
 @objc(BackgroundGeolocationFirestorePlugin)
 public class BackgroundGeolocationFirestorePlugin: CAPPlugin, CAPBridgedPlugin {
 
@@ -195,6 +198,7 @@ public class BackgroundGeolocationFirestorePlugin: CAPPlugin, CAPBridgedPlugin {
  * implementación del service vive en otro archivo Swift (otro agente la está
  * escribiendo) — acá solo definimos el contrato.
  */
+@available(iOS 14.0, *)
 protocol BackgroundGeolocationFirestoreServiceDelegate: AnyObject {
     func service(_ service: BackgroundGeolocationFirestoreService, didReceiveLocation location: CLLocation)
     func service(_ service: BackgroundGeolocationFirestoreService, didChangeAuthorization status: CLAuthorizationStatus)
@@ -202,6 +206,7 @@ protocol BackgroundGeolocationFirestoreServiceDelegate: AnyObject {
     func service(_ service: BackgroundGeolocationFirestoreService, didWriteToFirestore docPath: String, success: Bool, error: String?)
 }
 
+@available(iOS 14.0, *)
 extension BackgroundGeolocationFirestorePlugin: BackgroundGeolocationFirestoreServiceDelegate {
 
     /**
@@ -291,3 +296,5 @@ extension BackgroundGeolocationFirestorePlugin: BackgroundGeolocationFirestoreSe
         notifyListeners("firestoreWrite", data: data)
     }
 }
+
+#endif

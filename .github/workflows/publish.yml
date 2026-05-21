@@ -1,0 +1,252 @@
+# =============================================================================
+# Publish workflow — @ajuarezso/capacitor-background-geolocation-firestore
+# =============================================================================
+#
+# HOW TO USE:
+#   1. Bump the version in package.json (e.g. 0.1.0 -> 0.1.1).
+#   2. Update CHANGELOG.md with a section header `## [0.1.1] - YYYY-MM-DD`
+#      describing what changed.
+#   3. Merge to the default branch and create a GitHub Release with a tag
+#      that MATCHES the package.json version, prefixed with `v`. For example:
+#
+#          package.json version: 0.1.1
+#          GitHub release tag:   v0.1.1
+#
+#      The `publish-npm` job will refuse to publish if the tag and the
+#      package.json version do not match (guards against typos and against
+#      accidentally re-publishing the same version under a different tag).
+#
+#   4. Publishing the release fires the `release: published` event, which
+#      triggers this workflow.
+#
+# REQUIRED SECRETS:
+#   NPM_TOKEN
+#     An npm automation token with publish rights on @ajuarezso scope.
+#     Generate at https://www.npmjs.com/settings/<user>/tokens (type:
+#     "Automation"), then add it under
+#     Repo Settings -> Secrets and variables -> Actions -> New repository secret
+#     with the name `NPM_TOKEN`.
+#
+#   GITHUB_TOKEN
+#     Provided automatically by GitHub Actions. Used by the `release-notes`
+#     job to update the release body and by the (currently disabled)
+#     `publish-github-packages` job to authenticate to GitHub Packages.
+#
+# Action versions pinned to the latest majors:
+#   actions/checkout@v4, actions/setup-node@v4, actions/cache@v4,
+#   actions/github-script@v7
+# =============================================================================
+
+name: Publish
+
+on:
+  release:
+    types: [published]
+
+# Tag filter: only fire for semver-shaped tags `vMAJOR.MINOR.PATCH`.
+# (The release event has no top-level `tags` filter like push does, so we
+# enforce it as the first step of each job via `if:`.)
+
+concurrency:
+  group: publish-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Publish to npmjs.org under the @ajuarezso scope, public access.
+  # ---------------------------------------------------------------------------
+  publish-npm:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+    # Only run for tags matching v*.*.* — protects against accidental
+    # releases tagged with unrelated names (e.g. `docs-2026-05`).
+    if: startsWith(github.event.release.tag_name, 'v')
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+
+      - name: Cache ~/.npm
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-cache-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-cache-
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (clean + tsc + rollup)
+        run: npm run build
+
+      - name: Verify dist artifacts exist
+        run: |
+          test -f dist/plugin.cjs.js
+          test -f dist/plugin.js
+          test -f dist/esm/index.js
+          test -f dist/esm/index.d.ts
+          echo "All expected dist artifacts present."
+
+      - name: Verify package.json version matches release tag
+        # Strip the leading `v` from the tag and compare against `version`
+        # in package.json. Refuse to publish on mismatch.
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          TAG_VERSION="${TAG#v}"
+          PKG_VERSION="$(node -p "require('./package.json').version")"
+          echo "Release tag      : $TAG"
+          echo "Tag version      : $TAG_VERSION"
+          echo "package.json ver : $PKG_VERSION"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "::error::Tag version ($TAG_VERSION) does not match package.json version ($PKG_VERSION). Refusing to publish."
+            exit 1
+          fi
+          echo "Versions match. Proceeding with publish."
+
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
+
+  # ---------------------------------------------------------------------------
+  # 2) Publish to GitHub Packages (optional — currently disabled).
+  #
+  # TODO: enable this job once a decision is made to mirror releases to
+  # GitHub Packages. To enable: remove the `if: false` guard below.
+  #
+  # Notes:
+  #   - GitHub Packages requires the package name to be scoped to the
+  #     repo owner (e.g. `@anthonyjuarezsolis/...`), not `@ajuarezso`.
+  #     Either rename the package on publish (`npm publish --registry ...`
+  #     after rewriting `name` in a tmp package.json) or accept that this
+  #     mirror will live under a different scope.
+  #   - Uses the auto-provided GITHUB_TOKEN — no extra secret needed.
+  # ---------------------------------------------------------------------------
+  publish-github-packages:
+    name: Publish to GitHub Packages
+    runs-on: ubuntu-latest
+    needs: publish-npm
+    if: false # TODO: flip to `startsWith(github.event.release.tag_name, 'v')` to enable
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Setup Node 20 (GitHub Packages registry)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://npm.pkg.github.com'
+          scope: '@anthonyjuarezsolis'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm publish --access public
+
+  # ---------------------------------------------------------------------------
+  # 3) Extract the CHANGELOG.md section for this tag and append it to the
+  #    GitHub release body. Non-blocking: if the section can't be located
+  #    we log a warning instead of failing the workflow (the publish itself
+  #    has already succeeded by this point).
+  # ---------------------------------------------------------------------------
+  release-notes:
+    name: Update release notes from CHANGELOG
+    runs-on: ubuntu-latest
+    needs: publish-npm
+    if: startsWith(github.event.release.tag_name, 'v')
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Extract section from CHANGELOG.md
+        id: extract
+        run: |
+          TAG="${{ github.event.release.tag_name }}"
+          VERSION="${TAG#v}"
+          echo "Looking for section [$VERSION] in CHANGELOG.md"
+
+          if [ ! -f CHANGELOG.md ]; then
+            echo "::warning::CHANGELOG.md not found; skipping release notes update."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Extract everything between `## [<VERSION>]` and the next `## [` heading.
+          # Trims trailing blank lines.
+          SECTION="$(awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { capture=1; next }
+            capture && /^## \[/    { exit }
+            capture                { print }
+          ' CHANGELOG.md | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')"
+
+          if [ -z "$SECTION" ]; then
+            echo "::warning::No section matching [$VERSION] found in CHANGELOG.md."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Persist to file so we can pass it to github-script without
+          # worrying about multiline escaping.
+          printf '%s\n' "$SECTION" > /tmp/release-section.md
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "----- Extracted section -----"
+          cat /tmp/release-section.md
+          echo "-----------------------------"
+
+      - name: Update GitHub release body
+        if: steps.extract.outputs.found == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const section = fs.readFileSync('/tmp/release-section.md', 'utf8');
+            const release = context.payload.release;
+            const existing = release.body || '';
+            // Avoid duplicating the section if the user already pasted it
+            // into the release body manually.
+            const marker = '<!-- changelog-section -->';
+            if (existing.includes(marker)) {
+              core.info('Release body already contains changelog marker; skipping update.');
+              return;
+            }
+            const newBody = [
+              existing.trim(),
+              existing.trim() ? '' : null,
+              marker,
+              '## Changelog',
+              '',
+              section.trim(),
+            ].filter(s => s !== null).join('\n');
+            await github.rest.repos.updateRelease({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: release.id,
+              body: newBody,
+            });
+            core.info('Release body updated with CHANGELOG section.');

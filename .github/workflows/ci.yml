@@ -242,3 +242,102 @@ jobs:
         run: |
           npm install --no-save --no-audit --no-fund markdownlint-cli@^0.41.0
           npx markdownlint '*.md' --disable MD013 MD033 MD041 || true
+
+  # ---------------------------------------------------------------------------
+  # 5) Version-bump guard — for PRs that touch plugin source code, require
+  #    that package.json `version` was bumped relative to the PR base branch.
+  #
+  #    This prevents two anti-patterns:
+  #      a) Merging a code change without bumping the version, which makes
+  #         the next `npm publish` fail with E_PUBLISH_409 (same version
+  #         already on the registry).
+  #      b) Publishing a tag whose package.json version equals the previous
+  #         release's version.
+  #
+  #    The check is PR-only (push events skip it) because non-PR pushes
+  #    don't have a stable "base ref" to diff against.
+  #
+  #    Code paths that trigger the check (anything that would change what
+  #    npm consumers receive):
+  #      - src/**            (TS source)
+  #      - android/**        (Java/Gradle)
+  #      - ios/**            (Swift)
+  #      - Package.swift
+  #      - *.podspec
+  #      - rollup.config.mjs, tsconfig.json
+  #      - package.json itself (deps/exports change)
+  #
+  #    Docs-only changes (README*.md, CHANGELOG.md, .github/**) skip the
+  #    guard — those don't ship to npm consumers anyway.
+  # ---------------------------------------------------------------------------
+  verify-version-bump:
+    name: Verify version bump on PR
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Checkout PR head (with full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Determine if plugin code changed
+        id: changed
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_SHA="${{ github.event.pull_request.head.sha }}"
+          echo "Diffing $BASE_SHA..$HEAD_SHA"
+          CHANGED_FILES="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")"
+          echo "Changed files:"
+          echo "$CHANGED_FILES"
+
+          # Match paths that should require a version bump.
+          PLUGIN_CHANGES="$(echo "$CHANGED_FILES" | grep -E \
+            -e '^src/' \
+            -e '^android/' \
+            -e '^ios/' \
+            -e '^Package\.swift$' \
+            -e '\.podspec$' \
+            -e '^rollup\.config\.mjs$' \
+            -e '^tsconfig\.json$' \
+            -e '^package\.json$' \
+            || true)"
+
+          if [ -z "$PLUGIN_CHANGES" ]; then
+            echo "No plugin code changes detected (docs/CI only); skipping version bump check."
+            echo "needs_bump=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Plugin code changes detected:"
+            echo "$PLUGIN_CHANGES"
+            echo "needs_bump=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compare package.json version against base
+        if: steps.changed.outputs.needs_bump == 'true'
+        run: |
+          BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          HEAD_VERSION="$(node -p "require('./package.json').version")"
+          # Read base version directly from git without checking out the base.
+          BASE_VERSION="$(git show "$BASE_SHA:package.json" | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).version))")"
+          echo "Base version : $BASE_VERSION"
+          echo "Head version : $HEAD_VERSION"
+          if [ "$BASE_VERSION" = "$HEAD_VERSION" ]; then
+            echo "::error file=package.json::Plugin code changed but package.json version was not bumped (still $HEAD_VERSION). Bump version before merging to avoid publishing the same version twice."
+            exit 1
+          fi
+          # Sanity-check that the bump is monotonic (head > base via semver).
+          # Use node's built-in comparison rather than pulling semver as a dep.
+          GREATER="$(node -e "
+            const a='$BASE_VERSION'.split('.').map(Number);
+            const b='$HEAD_VERSION'.split('.').map(Number);
+            for (let i=0;i<3;i++) {
+              if (b[i] > a[i]) { console.log('yes'); process.exit(0); }
+              if (b[i] < a[i]) { console.log('no');  process.exit(0); }
+            }
+            console.log('equal');
+          ")"
+          if [ "$GREATER" != "yes" ]; then
+            echo "::error file=package.json::Head version ($HEAD_VERSION) is not greater than base version ($BASE_VERSION)."
+            exit 1
+          fi
+          echo "Version bump OK: $BASE_VERSION -> $HEAD_VERSION"

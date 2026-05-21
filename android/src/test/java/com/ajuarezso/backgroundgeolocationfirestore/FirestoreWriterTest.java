@@ -80,12 +80,10 @@ public class FirestoreWriterTest {
 
         @Override
         public float distanceTo(Location dest) {
-            // Si el destino también es TestLocation con distancia mock
-            // fijada, devolverla. Sino, fallback a 0.
-            if (dest instanceof TestLocation) {
-                return (float) ((TestLocation) dest).mockedDistanceTo;
-            }
-            return 0f;
+            // `shouldWrite` llama `lastWrittenLocation.distanceTo(newLoc)`
+            // — el mock se setea sobre `this` (lastWritten), no sobre el
+            // parámetro. Retornamos `this.mockedDistanceTo` directo.
+            return (float) this.mockedDistanceTo;
         }
 
         TestLocation withMockedDistance(double meters) {

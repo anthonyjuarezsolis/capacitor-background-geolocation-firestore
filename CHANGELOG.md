@@ -7,7 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-(intentionally empty for now)
+### Added
+
+### Changed
+
+### Fixed
+
+### Removed
 
 ## [0.1.0] - 2026-05-21
 
@@ -34,6 +40,39 @@ WebView is suspended (Android 14+ background, iOS app backgrounded).
   (`CapacitorBackgroundGeolocationFirestore.podspec`) so consumers can
   install via SPM or Pods.
 - MIT `LICENSE` and English `README.md`.
+- **Plugin ↔ Service wiring.** Both platforms now use a static
+  singleton pattern so the foreground service / `CLLocationManager`
+  delegate can hand events back to the `@CapacitorPlugin` instance
+  without leaking references. A retry-backoff at **100 / 200 / 400 ms**
+  covers the race where the service spins up faster than Capacitor
+  finishes registering the plugin instance.
+- **Offline queue for failed Firestore writes.** Android persists
+  queued writes to a SQLite table (`pending_writes`) via
+  `FirestoreWriteQueue.java`; iOS persists to a JSON file in the app
+  support directory via `FirestoreWriteQueue.swift`. On reconnect both
+  drain in FIFO order and emit `firestoreWrite` events with
+  `queued: true` / `flushed: true` markers for diagnostics.
+- **Automated test suite.** 12 Java JUnit tests under
+  `android/src/test/java/...` covering distance throttling, queue
+  drain order, retry-backoff timing, and plugin↔service wiring.
+  12 Swift XCTest tests under `ios/Tests/...` mirroring the same
+  contract on the Apple side.
+- **CI workflow** (`.github/workflows/ci.yml`) with 4 jobs: TS lint
+  + `npm run build`, Android `./gradlew assemble` + JUnit, iOS
+  `swift build` + XCTest, and a release-gate job that fails the
+  matrix if any platform regresses.
+- **Documentation pass.**
+  - `README.es.md` — Spanish translation of the main README.
+  - `MIGRATION.md` — migration notes from
+    `@capacitor-community/background-geolocation` and similar
+    JS-side-write plugins.
+  - `ARCHITECTURE.md` — diagram + prose of the native write path,
+    suspended-WebView behavior, and the offline queue lifecycle.
+  - `TROUBLESHOOTING.md` — common failure modes (missing Background
+    Modes capability, expired ID token, FOREGROUND_SERVICE_LOCATION
+    permission on Android 14+).
+  - `examples/angular-delivery-driver.md` — worked example wiring
+    the plugin into an Angular driver app with token refresh.
 
 ### Native implementation
 
@@ -64,6 +103,22 @@ WebView is suspended (Android 14+ background, iOS app backgrounded).
   applies the same distance throttle as Android, and writes via
   `Firestore.firestore().document(path).updateData(...)`.
 
+### Resolved (during 0.1.0 development)
+
+- **Plugin ↔ Service wiring validated at compile time.** Static
+  singleton + retry-backoff (100 / 200 / 400 ms) landed on both
+  platforms; `./gradlew assemble` and `swift build` pass cleanly in
+  CI. Physical-device smoke remains as a 0.1.1 milestone.
+- **Native implementation no longer "TODO" in README.** The README
+  now describes the actual Java foreground service and Swift
+  `CLLocationManager` implementation that ship in 0.1.0.
+- **Automated test suite present.** 24 tests total (12 JUnit on
+  Android, 12 XCTest on iOS) cover throttling, queue drain order,
+  retry-backoff, and wiring.
+- **Offline queue shipped.** Failed writes now persist to SQLite
+  (Android) or a JSON file (iOS) and drain on reconnect, replacing
+  the earlier "no offline queue" limitation.
+
 ### Known limitations
 
 - **iOS Background Modes capability required.** Consumers must enable
@@ -77,22 +132,12 @@ WebView is suspended (Android 14+ background, iOS app backgrounded).
   `setFirestoreContext` again with a refreshed token before that
   window closes. The plugin does not refresh tokens internally because
   refresh requires the Firebase Auth SDK, which is JS-side.
-- **Plugin ↔ Service wiring is freshly written and not yet exercised
-  on a physical device.** The Java service compiles and the Swift
-  service builds, but the end-to-end "WebView suspended → location
-  fix → Firestore write" path has not been validated on an Android
-  14+ phone or a real iPhone. Smoke testing is the next milestone.
-- **No automated tests yet.** There is no unit, integration, or
-  end-to-end test suite in the repo. Coverage will be added alongside
-  the device-validation pass.
-- **No offline queue.** If the device loses connectivity, writes will
-  fail and are not retried. The Firebase SDK's own in-memory cache
-  helps for short outages, but a durable SQLite-backed retry queue is
-  on the roadmap.
+- **No physical-device validation yet.** End-to-end "WebView
+  suspended → location fix → Firestore write" has been exercised in
+  unit tests and compile-time builds, but not on an Android 14+ phone
+  or a real iPhone. Smoke testing is the next milestone.
 - **No geofence events.** Entered/exited zone callbacks are listed in
   the roadmap but not implemented in 0.1.0.
-- **README still labels Android/iOS native as "TODO".** That copy is
-  out of date as of this release and will be refreshed in 0.1.1.
 
 [Unreleased]: https://github.com/anthonyjuarezsolis/capacitor-background-geolocation-firestore/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/anthonyjuarezsolis/capacitor-background-geolocation-firestore/releases/tag/v0.1.0

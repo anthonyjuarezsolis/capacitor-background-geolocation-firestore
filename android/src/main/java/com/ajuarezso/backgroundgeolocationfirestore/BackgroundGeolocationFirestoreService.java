@@ -77,6 +77,15 @@ public class BackgroundGeolocationFirestoreService extends Service {
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this);
         // Publicar la instancia para que el Plugin pueda registrarse como listener.
         instance = this;
+        // Inicializar la cola SQLite con el ApplicationContext (no el del
+        // Service para evitar leaks). Idempotente — re-llamadas no rompen.
+        LocationQueueDao.init(getApplicationContext());
+        // Limpiar entries muy viejas (>24h) — si el driver dejo la app cerrada
+        // por dias, no tiene sentido empujar ubicaciones rancias.
+        LocationQueueDao dao = LocationQueueDao.getInstance();
+        if (dao != null) {
+            dao.pruneOld(24L * 60L * 60L * 1000L);
+        }
     }
 
     @Override

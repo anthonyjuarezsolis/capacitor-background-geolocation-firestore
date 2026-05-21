@@ -45,6 +45,22 @@ import os.log
     private var thresholdMeters: Double = 20.0
     private var lastWrittenLocation: CLLocation?
 
+    // MARK: - Flush queue tuning
+
+    /// Contador de escrituras exitosas — cada `flushEveryNWrites` se
+    /// intenta drenar la cola persistida en disco.
+    private var successfulWritesSinceFlush: Int = 0
+    /// Frecuencia con la que `maybeWrite` dispara un `tryFlushQueue`.
+    private let flushEveryNWrites: Int = 5
+    /// Tamaño máximo del batch que se intenta flushear cada vez.
+    private let flushBatchSize: Int = 20
+    /// Edad máxima (segundos) que un item puede pasar en la cola antes
+    /// de descartarse en `pruneOld` — 24h por default.
+    private let maxQueueItemAge: TimeInterval = 24 * 60 * 60
+    /// Tope de intentos por item — pasado ese número se descarta como
+    /// "veneno" para no atorar la cola.
+    private let maxAttemptsPerItem: Int = 10
+
     // MARK: - Public API
 
     /// Configura el writer. Llamar desde el lado JS vía el método
@@ -199,16 +215,31 @@ import os.log
 
         Firestore.firestore()
             .document(currentPath)
-            .setData(update, merge: true) { error in
+            .setData(update, merge: true) { [weak self] error in
+                guard let self = self else { return }
                 if let error = error {
                     os_log(
-                        "%{public}@ write FAILED %{public}@: %{public}@",
+                        "%{public}@ write FAILED %{public}@: %{public}@ — enqueueing",
                         log: Self.log,
                         type: .error,
                         Self.tag,
                         currentPath,
                         error.localizedDescription
                     )
+                    // Fallback: persistimos a disco para reintento. El
+                    // SDK de Firestore ya tiene su cola interna offline,
+                    // pero ésta sobrevive a kills del proceso entre el
+                    // setData y el ACK del servidor.
+                    let item = QueuedLocation(
+                        docPath: currentPath,
+                        field: capturedField,
+                        lat: capturedLocation.coordinate.latitude,
+                        lng: capturedLocation.coordinate.longitude,
+                        accuracy: capturedLocation.horizontalAccuracy,
+                        clientTimestamp: capturedLocation.timestamp.timeIntervalSince1970,
+                        attempts: 0
+                    )
+                    LocationQueueCache.shared.enqueue(item)
                 } else {
                     os_log(
                         "%{public}@ write ok %{public}@",
@@ -217,7 +248,128 @@ import os.log
                         Self.tag,
                         currentPath
                     )
+                    self.onSuccessfulWrite()
                 }
             }
+    }
+
+    // MARK: - Offline queue flush
+
+    /// Contador interno — cada `flushEveryNWrites` exitosas dispara un
+    /// intento de drenar la cola persistida.
+    private func onSuccessfulWrite() {
+        os_unfair_lock_lock(&lock)
+        self.successfulWritesSinceFlush += 1
+        let shouldFlush = self.successfulWritesSinceFlush >= self.flushEveryNWrites
+        if shouldFlush {
+            self.successfulWritesSinceFlush = 0
+        }
+        os_unfair_lock_unlock(&lock)
+
+        if shouldFlush {
+            self.tryFlushQueue()
+        }
+    }
+
+    /// Intento manual de drenar la cola persistida en disco. Lo expone
+    /// la API pública por si el plugin/JS quiere forzar un flush
+    /// (ej. al volver online, al matar el background tracking, etc.).
+    @objc public func flushQueue() {
+        self.tryFlushQueue()
+    }
+
+    /// Drena hasta `flushBatchSize` items de `LocationQueueCache`.
+    /// Reintenta cada uno; los exitosos se remueven, los fallidos se
+    /// les incrementa `attempts`, y los que pasaron el tope se
+    /// descartan.
+    private func tryFlushQueue() {
+        // Limpia primero items obsoletos — no tiene sentido reintentar
+        // una ubicación de hace 2 días.
+        LocationQueueCache.shared.pruneOld(maxAge: self.maxQueueItemAge)
+
+        let batch = LocationQueueCache.shared.peekBatch(limit: self.flushBatchSize)
+        guard !batch.isEmpty else { return }
+
+        os_log(
+            "%{public}@ flushQueue retrying %d queued writes",
+            log: Self.log,
+            type: .info,
+            Self.tag,
+            batch.count
+        )
+
+        let db = Firestore.firestore()
+        let group = DispatchGroup()
+        let resultsLock = NSLock()
+        var succeeded: [QueuedLocation] = []
+        var failed: [QueuedLocation] = []
+        var poison: [QueuedLocation] = []
+
+        for item in batch {
+            // Descarta items que ya excedieron el tope de intentos —
+            // probablemente sea un error permanente (permission denied,
+            // path malformado, etc.) y no vale la pena seguir golpeando
+            // Firestore con ellos.
+            if item.attempts >= self.maxAttemptsPerItem {
+                poison.append(item)
+                continue
+            }
+
+            let coord: [String: Any] = [
+                "lat": item.lat,
+                "lng": item.lng,
+                "accuracy": item.accuracy,
+                "updatedAt": FieldValue.serverTimestamp()
+            ]
+            let update: [String: Any] = [item.field: coord]
+
+            group.enter()
+            db.document(item.docPath)
+                .setData(update, merge: true) { error in
+                    resultsLock.lock()
+                    if error == nil {
+                        succeeded.append(item)
+                    } else {
+                        failed.append(item)
+                    }
+                    resultsLock.unlock()
+                    group.leave()
+                }
+        }
+
+        // Si TODOS eran venenosos no hay nada que esperar — limpiamos
+        // y salimos directo.
+        if poison.count == batch.count {
+            LocationQueueCache.shared.remove(poison)
+            os_log(
+                "%{public}@ flushQueue discarded %d poisoned items",
+                log: Self.log,
+                type: .info,
+                Self.tag,
+                poison.count
+            )
+            return
+        }
+
+        group.notify(queue: DispatchQueue.global(qos: .utility)) {
+            if !succeeded.isEmpty {
+                LocationQueueCache.shared.remove(succeeded)
+            }
+            if !failed.isEmpty {
+                LocationQueueCache.shared.incrementAttempts(failed)
+            }
+            if !poison.isEmpty {
+                LocationQueueCache.shared.remove(poison)
+            }
+            os_log(
+                "%{public}@ flushQueue done: ok=%d retry=%d poison=%d",
+                log: Self.log,
+                type: .info,
+                Self.tag,
+                succeeded.count,
+                failed.count,
+                poison.count
+            )
+        }
     }
 }

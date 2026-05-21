@@ -36,9 +36,12 @@ import CoreLocation
 import Foundation
 import os.log
 
+#if os(iOS)
+
 /// Callback protocol consumed by the Capacitor Plugin layer. Used ONLY for
 /// JS-side diagnostics — the canonical Firestore write happens inside this
 /// Service via `FirestoreWriter.shared.maybeWrite(_:)`.
+@available(iOS 14.0, *)
 public protocol LocationDelegate: AnyObject {
     /// Fired on every CoreLocation update, after the native Firestore write
     /// has been attempted. May not arrive at the JS layer if the WebView is
@@ -61,6 +64,7 @@ public protocol LocationDelegate: AnyObject {
 ///
 /// Thread safety: the manager runs on the main thread (CoreLocation
 /// requirement). All `start`/`stop` calls dispatch to main if needed.
+@available(iOS 14.0, *)
 public final class BackgroundGeolocationFirestoreService: NSObject {
     // MARK: - Singleton
 
@@ -238,3 +242,5 @@ extension BackgroundGeolocationFirestoreService: CLLocationManagerDelegate {
         }
     }
 }
+
+#endif

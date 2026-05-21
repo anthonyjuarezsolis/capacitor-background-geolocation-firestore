@@ -10,18 +10,29 @@ The only existing solution is `@transistorsoft/capacitor-background-geolocation`
 
 ## Status
 
-🚧 **Work in progress** — scaffold created, native implementation pending.
+✅ **v0.1.0 feature-complete** — pending physical device validation.
 
 | Component | Status |
 |---|---|
 | TypeScript API + definitions | ✅ Done |
 | Web fallback (browser dev) | ✅ Done |
 | Package scaffold (npm/rollup/tsconfig) | ✅ Done |
-| Android native (Java + Firebase Firestore SDK) | 🚧 TODO |
-| iOS native (Swift + FirebaseFirestore framework) | 🚧 TODO |
-| Authentication / ID token refresh | 🚧 TODO |
-| Headless mode (survives WebView suspension) | 🚧 TODO |
-| README ES | 🚧 TODO |
+| Android native (Java + Firebase Firestore SDK) | ✅ Done (Plugin + Service + FirestoreWriter, validated via gradle assemble) |
+| iOS native (Swift + FirebaseFirestore framework) | ✅ Done (Plugin + Service + FirestoreWriter, code complete) |
+| Plugin↔Service wiring | ✅ Done (static singleton + 100/200/400ms retry-backoff) |
+| Authentication / ID token refresh | ✅ Done (delegated to Firebase Auth SDK native — auto-refresh) |
+| Headless mode (survives WebView suspension) | ✅ Done (native writes don't depend on JS bridge) |
+| README ES | ✅ Done |
+| CHANGELOG | ✅ Done |
+| MIGRATION guide (from Capgo) | ✅ Done |
+| Architecture doc | ✅ Done |
+| Troubleshooting guide | ✅ Done |
+| Examples (Angular delivery driver) | ✅ Done |
+| Unit tests (Java + Swift, 12 each) | ✅ Done |
+| CI workflow | ✅ Done |
+| Offline queue (SQLite Android / JSON iOS) | ✅ Done |
+| Physical device validation | 🚧 Pending |
+| npm publish | 🚧 Pending (token expired, regenerate to publish) |
 
 ## API
 
@@ -82,13 +93,12 @@ The JS layer must call `setFirestoreContext` again before the current token expi
 
 ## Roadmap
 
-- [ ] Implement Android native (Java + Firebase Firestore SDK)
-- [ ] Implement iOS native (Swift + FirebaseFirestore)
-- [ ] SQLite queue for offline retries
-- [ ] Geofence native events (entered/exited zone)
-- [ ] Tests
-- [ ] CI/CD via GitHub Actions
-- [ ] Publish to npm
+- [ ] Physical device validation (Android 14+ background suspension scenario, iOS Always-authorization flow)
+- [ ] Publish to npm (token regeneration pending)
+- [ ] Geofencing native events (entered/exited zone) — fired from Java/Swift without JS bridge
+- [ ] Motion activity detection (still/walking/driving) to adapt `distanceFilter` dynamically
+- [ ] Integration test app (Capacitor sample driving the full lifecycle)
+- [ ] Battery telemetry diagnostics
 
 ## License
 

@@ -43,7 +43,9 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
 
     /**
      * Handler en el main looper usado para el retry-backoff del lookup del
-     * Service singleton. Compartido por todas las invocaciones.
+     * Service singleton. Compartido por todas las invocaciones — envuelto
+     * abajo en {@link ServiceListenerAttacher.RetryScheduler} para que la
+     * lógica de retries sea testeable sin Android framework.
      */
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -63,6 +65,33 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
                 onErrorFromService(message);
             }
         };
+
+    /**
+     * Wrapper de {@link Handler#postDelayed} expuesto como
+     * {@link ServiceListenerAttacher.RetryScheduler}. Inyectable.
+     */
+    private final ServiceListenerAttacher.RetryScheduler retryScheduler =
+        new ServiceListenerAttacher.RetryScheduler() {
+            @Override
+            public void schedule(Runnable r, long delayMs) {
+                mainHandler.postDelayed(r, delayMs);
+            }
+
+            @Override
+            public void cancelAll() {
+                mainHandler.removeCallbacksAndMessages(null);
+            }
+        };
+
+    /**
+     * Helper que encapsula la lógica de retry-backoff para attach del
+     * listener al Service singleton. Ver {@link ServiceListenerAttacher}.
+     */
+    private final ServiceListenerAttacher attacher = new ServiceListenerAttacher(
+        retryScheduler,
+        () -> BackgroundGeolocationFirestoreService.instance,
+        svc -> svc.setListener(serviceListener)
+    );
 
     /**
      * Starts the foreground service watcher. The JS callback receives location
@@ -120,37 +149,15 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
         // 200ms, 400ms) hasta encontrarlo. Si tras los 3 intentos sigue null,
         // logueamos y el flujo de Firestore nativo sigue funcionando — solo
         // se pierden los callbacks JS hasta el proximo start.
-        attachServiceListener(0);
-    }
-
-    /**
-     * Lookup recursivo con backoff exponencial del Service singleton.
-     * Llama a {@link BackgroundGeolocationFirestoreService#setListener} en
-     * cuanto la instancia aparece. attempt = 0..2.
-     */
-    private void attachServiceListener(int attempt) {
-        BackgroundGeolocationFirestoreService svc = BackgroundGeolocationFirestoreService.instance;
-        if (svc != null) {
-            svc.setListener(serviceListener);
-            Log.i(TAG, "service listener attached (attempt=" + attempt + ")");
-            return;
-        }
-
-        if (attempt >= 3) {
-            Log.w(TAG, "service singleton still null after 3 retries — JS callbacks disabled until next start");
-            return;
-        }
-
-        long delayMs = 100L * (long) Math.pow(2, attempt); // 100, 200, 400
-        mainHandler.postDelayed(() -> attachServiceListener(attempt + 1), delayMs);
+        attacher.start();
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
         Context ctx = getContext();
 
-        // Cancelar cualquier retry pendiente del attachServiceListener.
-        mainHandler.removeCallbacksAndMessages(null);
+        // Cancelar cualquier retry pendiente del attacher.
+        attacher.cancel();
 
         // Desregistrar el listener ANTES de matar el Service para evitar
         // callbacks tardios sobre un savedStartCall ya liberado.
