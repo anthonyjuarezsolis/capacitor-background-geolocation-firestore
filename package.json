@@ -1,6 +1,6 @@
 {
   "name": "@ajuarezso/capacitor-background-geolocation-firestore",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Capacitor plugin that combines background geolocation with native Firestore writes. The foreground service writes location updates directly to Firestore from native code (Java/Swift) using the Firebase Admin SDK, bypassing the JS bridge. This solves the Android 14+ WebView suspension issue where standard background-geolocation plugins lose location updates while the app is backgrounded.",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",

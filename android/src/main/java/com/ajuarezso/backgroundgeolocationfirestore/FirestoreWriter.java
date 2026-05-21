@@ -33,6 +33,8 @@ public class FirestoreWriter {
 
     private @Nullable String docPath;
     private @NonNull String locationField = "currentLocation";
+    /** null = default DB; non-null = named DB (multi-db projects). */
+    private @Nullable String databaseId;
     private double thresholdMeters = 20.0;
 
     private @Nullable Location lastWrittenLocation;
@@ -59,17 +61,35 @@ public class FirestoreWriter {
     /**
      * Configures the writer. Call from the JS side via the plugin's
      * `setFirestoreContext` method before starting tracking.
+     *
+     * @param databaseId null o "" = default DB; non-null = named DB
+     *                   (multi-database projects). DEBE coincidir con lo que
+     *                   el consumer JS pasa a `getFirestore(app, databaseId)`.
      */
     public synchronized void setContext(
         @NonNull String docPath,
         @Nullable String locationField,
+        @Nullable String databaseId,
         double thresholdMeters
     ) {
         this.docPath = docPath;
         this.locationField = locationField != null ? locationField : "currentLocation";
+        this.databaseId = (databaseId != null && !databaseId.isEmpty()) ? databaseId : null;
         this.thresholdMeters = thresholdMeters > 0 ? thresholdMeters : 20.0;
         this.lastWrittenLocation = null; // force first write
-        Log.i(TAG, "context set: docPath=" + docPath + " field=" + this.locationField + " threshold=" + this.thresholdMeters + "m");
+        Log.i(TAG, "context set: docPath=" + docPath + " field=" + this.locationField
+            + " db=" + (this.databaseId != null ? this.databaseId : "(default)")
+            + " threshold=" + this.thresholdMeters + "m");
+    }
+
+    /**
+     * Devuelve la instancia de FirebaseFirestore apropiada según
+     * `databaseId`. null → default DB. Llamado en cada write.
+     */
+    private synchronized FirebaseFirestore firestore() {
+        return databaseId != null
+            ? FirebaseFirestore.getInstance(databaseId)
+            : FirebaseFirestore.getInstance();
     }
 
     /**
@@ -165,7 +185,7 @@ public class FirestoreWriter {
         final double capturedLng = loc.getLongitude();
         final double capturedAcc = loc.getAccuracy();
 
-        Task<Void> task = FirebaseFirestore.getInstance()
+        Task<Void> task = firestore()
             .document(capturedPath)
             .set(update, SetOptions.merge());
 
@@ -225,7 +245,7 @@ public class FirestoreWriter {
         for (LocationQueueDao.QueuedLocation q : batch) ids.add(q.id);
         dao.incrementAttempts(ids);
 
-        FirebaseFirestore fs = FirebaseFirestore.getInstance();
+        FirebaseFirestore fs = firestore();
         for (LocationQueueDao.QueuedLocation q : batch) {
             Map<String, Object> coord = new HashMap<>();
             coord.put("lat", q.lat);

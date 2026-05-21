@@ -32,11 +32,11 @@ export interface FirestoreContextOptions {
   /** Nombre del field map donde se persiste la coord.
    *  Default: "currentLocation". Resulta en `doc.currentLocation = { lat, lng, updatedAt }`. */
   locationField?: string;
-  /** Firebase Project ID — necesario para construir el endpoint REST si
-   *  el plugin no puede usar el SDK nativo. */
-  projectId: string;
-  /** ID token JWT del user actual. Refrescar cada hora con `refreshIdToken`. */
-  idToken: string;
+  /** Database ID — para proyectos Firebase multi-database. Debe coincidir
+   *  EXACTAMENTE con el `databaseId` que el consumer JS pasa a
+   *  `getFirestore(app, databaseId)`. Si se omite, el plugin nativo usa la
+   *  default database. */
+  databaseId?: string;
   /** Throttle de escritura nativa en metros. Default: 20.
    *  Independiente del `distanceFilter` del watcher — controla cuánto debe
    *  moverse el driver antes de gatillar una escritura a Firestore. */

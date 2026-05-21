@@ -182,6 +182,7 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
     public void setFirestoreContext(PluginCall call) {
         String docPath = call.getString("docPath");
         String locationField = call.getString("locationField", "currentLocation");
+        String databaseId = call.getString("databaseId");
         Double thresholdMeters = call.getDouble("writeThresholdMeters", 20.0);
 
         if (docPath == null || docPath.isEmpty()) {
@@ -189,8 +190,9 @@ public class BackgroundGeolocationFirestorePlugin extends Plugin {
             return;
         }
 
-        FirestoreWriter.getInstance().setContext(docPath, locationField, thresholdMeters);
-        Log.i(TAG, "Firestore context set for docPath=" + docPath);
+        FirestoreWriter.getInstance().setContext(docPath, locationField, databaseId, thresholdMeters);
+        Log.i(TAG, "Firestore context set for docPath=" + docPath
+            + " db=" + (databaseId != null && !databaseId.isEmpty() ? databaseId : "(default)"));
         call.resolve();
     }
 

@@ -103,13 +103,13 @@ public class FirestoreWriterTest {
     @Test
     public void setContext_marksHasContextTrue() {
         assertFalse("nuevo writer no debería tener contexto", writer.hasContext());
-        writer.setContext("drivers/driver-1", "currentLocation", 20.0);
+        writer.setContext("drivers/driver-1", "currentLocation", null, 20.0);
         assertTrue("hasContext debe ser true post-setContext", writer.hasContext());
     }
 
     @Test
     public void setContext_acceptsNullLocationField_andUsesDefault() throws Exception {
-        writer.setContext("drivers/driver-1", null, 25.0);
+        writer.setContext("drivers/driver-1", null, null, 25.0);
 
         Field f = FirestoreWriter.class.getDeclaredField("locationField");
         f.setAccessible(true);
@@ -118,19 +118,19 @@ public class FirestoreWriterTest {
 
     @Test
     public void setContext_normalizesNonPositiveThreshold_to20() throws Exception {
-        writer.setContext("drivers/driver-1", "loc", 0.0);
+        writer.setContext("drivers/driver-1", "loc", null, 0.0);
 
         Field f = FirestoreWriter.class.getDeclaredField("thresholdMeters");
         f.setAccessible(true);
         assertEquals(20.0, (double) f.get(writer), 0.001);
 
-        writer.setContext("drivers/driver-1", "loc", -5.0);
+        writer.setContext("drivers/driver-1", "loc", null, -5.0);
         assertEquals(20.0, (double) f.get(writer), 0.001);
     }
 
     @Test
     public void clearContext_resetsStateToNull() {
-        writer.setContext("drivers/driver-1", null, 20.0);
+        writer.setContext("drivers/driver-1", null, null, 20.0);
         writer.setLastWrittenLocationForTest(loc(-13.65, -73.37));
 
         writer.clearContext();
@@ -157,7 +157,7 @@ public class FirestoreWriterTest {
 
     @Test
     public void shouldWrite_returnsTrueOnFirstCallAfterSetContext() {
-        writer.setContext("drivers/driver-1", null, 20.0);
+        writer.setContext("drivers/driver-1", null, null, 20.0);
         // Primer fix de GPS — Andahuaylas
         TestLocation first = loc(-13.6512, -73.3873);
         assertTrue("primera escritura siempre procede", writer.shouldWrite(first));
@@ -165,7 +165,7 @@ public class FirestoreWriterTest {
 
     @Test
     public void shouldWrite_returnsFalseWhenDistanceBelowThreshold() {
-        writer.setContext("drivers/driver-1", null, 20.0);
+        writer.setContext("drivers/driver-1", null, null, 20.0);
         // Última escritura cerca de la Plaza de Armas — mock 5m de
         // movimiento (debajo del threshold 20m). El writer llama a
         // `lastWrittenLocation.distanceTo(loc)`, así que el mock va en LAST.
@@ -178,7 +178,7 @@ public class FirestoreWriterTest {
 
     @Test
     public void shouldWrite_returnsTrueWhenDistanceExceedsThreshold() {
-        writer.setContext("drivers/driver-1", null, 20.0);
+        writer.setContext("drivers/driver-1", null, null, 20.0);
         // Última escritura cerca de la Plaza de Armas
         TestLocation last = loc(-13.65, -73.37).withMockedDistance(35.0);
         writer.setLastWrittenLocationForTest(last);
@@ -192,7 +192,7 @@ public class FirestoreWriterTest {
     @Test
     public void shouldWrite_respectsCustomThreshold() {
         // Threshold custom 50m para conductores rápidos
-        writer.setContext("drivers/driver-1", null, 50.0);
+        writer.setContext("drivers/driver-1", null, null, 50.0);
         TestLocation last = loc(-12.0464, -77.0428).withMockedDistance(30.0); // Lima
         writer.setLastWrittenLocationForTest(last);
 
@@ -211,12 +211,12 @@ public class FirestoreWriterTest {
 
     @Test
     public void setContext_resetsLastWrittenLocation_soNextWriteAlwaysProceeds() {
-        writer.setContext("drivers/driver-1", null, 20.0);
+        writer.setContext("drivers/driver-1", null, null, 20.0);
         writer.setLastWrittenLocationForTest(loc(-13.65, -73.37));
         assertNotNull(writer.getLastWrittenLocationForTest());
 
         // Re-llamar setContext (ej. user cambia de turno o re-loguea)
-        writer.setContext("drivers/driver-2", null, 20.0);
+        writer.setContext("drivers/driver-2", null, null, 20.0);
 
         assertNull("setContext debe limpiar lastWrittenLocation",
                 writer.getLastWrittenLocationForTest());
@@ -241,7 +241,7 @@ public class FirestoreWriterTest {
 
     @Test
     public void maybeWrite_returnsNullWhenBelowThreshold() {
-        writer.setContext("drivers/driver-1", null, 20.0);
+        writer.setContext("drivers/driver-1", null, null, 20.0);
 
         TestLocation last = loc(-13.65, -73.37).withMockedDistance(8.0);
         writer.setLastWrittenLocationForTest(last);
