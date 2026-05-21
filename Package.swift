@@ -1,6 +1,11 @@
 // swift-tools-version: 5.9
 import PackageDescription
 
+// iOS implementation is a fork of @capgo/background-geolocation v8.0.35.
+// No Firebase SDK dependency on iOS — the consumer writes to Firestore from JS
+// (Capacitor bridge stays alive in iOS background while location updates run).
+// Only Android needs FirebaseFirestore native — see android/build.gradle.
+
 let package = Package(
     name: "CapacitorBackgroundGeolocationFirestore",
     platforms: [.iOS(.v14)],
@@ -12,8 +17,6 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/ionic-team/capacitor-swift-pm.git", branch: "main"),
-        // Firebase iOS SDK — provides FirebaseFirestore for native writes
-        .package(url: "https://github.com/firebase/firebase-ios-sdk.git", from: "10.0.0"),
     ],
     targets: [
         .target(
@@ -21,15 +24,8 @@ let package = Package(
             dependencies: [
                 .product(name: "Capacitor", package: "capacitor-swift-pm"),
                 .product(name: "Cordova", package: "capacitor-swift-pm"),
-                .product(name: "FirebaseFirestore", package: "firebase-ios-sdk"),
-                .product(name: "FirebaseAuth", package: "firebase-ios-sdk"),
             ],
             path: "ios/Sources/BackgroundGeolocationFirestorePlugin"
-        ),
-        .testTarget(
-            name: "BackgroundGeolocationFirestorePluginTests",
-            dependencies: ["BackgroundGeolocationFirestorePlugin"],
-            path: "ios/Tests"
         ),
     ]
 )
