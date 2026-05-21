@@ -644,7 +644,7 @@ public class BackgroundGeolocationFirestore: CAPPlugin, CLLocationManagerDelegat
 
         let ccc = 2 * atan2(sqrt(aaa), sqrt(1 - aaa))
 
-        return BackgroundGeolocation.earthRadiusMeters * ccc
+        return BackgroundGeolocationFirestore.earthRadiusMeters * ccc
     }
 
     private func distancePointToLineSegment(_ point: [Double], _ lineStart: [Double], _ lineEnd: [Double]) -> Double {

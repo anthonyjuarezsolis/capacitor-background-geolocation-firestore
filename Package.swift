@@ -7,11 +7,11 @@ import PackageDescription
 // Only Android needs FirebaseFirestore native — see android/build.gradle.
 
 let package = Package(
-    name: "CapacitorBackgroundGeolocationFirestore",
+    name: "AjuarezsoCapacitorBackgroundGeolocationFirestore",
     platforms: [.iOS(.v14)],
     products: [
         .library(
-            name: "CapacitorBackgroundGeolocationFirestore",
+            name: "AjuarezsoCapacitorBackgroundGeolocationFirestore",
             targets: ["BackgroundGeolocationFirestorePlugin"]
         ),
     ],
