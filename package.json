@@ -1,0 +1,65 @@
+{
+  "name": "@ajuarezso/capacitor-background-geolocation-firestore",
+  "version": "0.1.0",
+  "description": "Capacitor plugin that combines background geolocation with native Firestore writes. The foreground service writes location updates directly to Firestore from native code (Java/Swift) using the Firebase Admin SDK, bypassing the JS bridge. This solves the Android 14+ WebView suspension issue where standard background-geolocation plugins lose location updates while the app is backgrounded.",
+  "main": "dist/plugin.cjs.js",
+  "module": "dist/esm/index.js",
+  "types": "dist/esm/index.d.ts",
+  "unpkg": "dist/plugin.js",
+  "files": [
+    "dist/",
+    "ios/Sources/",
+    "android/src/",
+    "android/build.gradle",
+    "Package.swift",
+    "CapacitorBackgroundGeolocationFirestore.podspec"
+  ],
+  "author": "Anthony Juarez Solis <anthonyjuarezsolis@icloud.com>",
+  "license": "MIT",
+  "keywords": [
+    "capacitor",
+    "plugin",
+    "ios",
+    "android",
+    "background-geolocation",
+    "firestore",
+    "firebase",
+    "location-tracking",
+    "delivery",
+    "headless"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/anthonyjuarezsolis/capacitor-background-geolocation-firestore.git"
+  },
+  "bugs": {
+    "url": "https://github.com/anthonyjuarezsolis/capacitor-background-geolocation-firestore/issues"
+  },
+  "homepage": "https://github.com/anthonyjuarezsolis/capacitor-background-geolocation-firestore#readme",
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "npm run clean && npm run tsc && rollup -c rollup.config.mjs",
+    "clean": "rimraf ./dist",
+    "tsc": "tsc",
+    "watch": "tsc --watch"
+  },
+  "devDependencies": {
+    "@capacitor/core": "^8.0.0",
+    "rimraf": "^5.0.0",
+    "rollup": "^4.9.0",
+    "typescript": "^5.4.0"
+  },
+  "peerDependencies": {
+    "@capacitor/core": "^7.0.0 || ^8.0.0"
+  },
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    },
+    "android": {
+      "src": "android"
+    }
+  }
+}
